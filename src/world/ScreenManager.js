@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { makeRevealMaterial, makeCarouselMaterial } from "../shaders/revealshader.js";
 import { loadGLTFWithAnimations } from "../utils/gltfLoader.js"; // adjust path
+import { loadArtTexture } from "../utils/artImage.js";
 import { CarouselFluidSim } from "./CarouselFluidSim.js";
 
 // Procedural white marble — veining computed from world position in the fragment
@@ -332,14 +333,14 @@ export class ScreenManager {
         else video.addEventListener("loadedmetadata", applyVideoScale, { once: true });
 
         if (poster) {
-          this.textureLoader.load(poster, (loadedTex) => {
+          loadArtTexture(this.textureLoader, poster, (loadedTex) => {
             const img = loadedTex.image;
             if (img && img.naturalWidth > 0) {
               hitBox.userData.posterContainScale = this._computeContainScale(
                 img.naturalWidth / img.naturalHeight, screenAspect
               );
             }
-          }, undefined, () => console.warn('[ScreenManager] Poster failed to load:', poster));
+          }, () => console.warn('[ScreenManager] Poster failed to load:', poster));
         }
       }
 
@@ -958,14 +959,14 @@ export class ScreenManager {
   // On permanent failure the texture retains whatever was set before (fallback canvas).
   _retryLoad(url, texRef, onDone, attempt = 0) {
     const MAX = 2;
-    this.textureLoader.load(
+    loadArtTexture(
+      this.textureLoader,
       url,
       (loaded) => {
         texRef.image = loaded.image;
         texRef.needsUpdate = true;
         onDone?.(texRef);
       },
-      undefined,
       () => {
         if (attempt < MAX) {
           console.warn(`[ScreenManager] Image failed, retry ${attempt + 1}/${MAX}: ${url}`);
@@ -1130,10 +1131,10 @@ export class ScreenManager {
   // simple texture cache to avoid reloading the same URL multiple times
   _getCachedTexture(url) {
     if (this._texCache.has(url)) return this._texCache.get(url);
-    const tex = this.textureLoader.load(
+    const tex = loadArtTexture(
+      this.textureLoader,
       url,
       (loadedTex) => { if (this.renderer) this.renderer.initTexture(loadedTex); },
-      undefined,
       () => console.warn('[ScreenManager] Cached texture failed to load:', url)
     );
     tex.colorSpace = THREE.SRGBColorSpace;

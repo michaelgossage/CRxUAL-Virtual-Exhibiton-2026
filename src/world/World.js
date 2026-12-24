@@ -9,6 +9,7 @@ import { CameraFocus } from "./CameraFocus.js";
 import { makeTween01 } from "../utils/tween.js";
 
 import { loadGLTFWithAnimations } from "../utils/gltfLoader.js"; 
+import { setLowPowerArt } from "../utils/artImage.js";
 import { applyHDRI } from "./hdri.js";
 
 import { LocationManager } from "./LocationManager.js";
@@ -30,6 +31,7 @@ export class World {
     this._debug = debugOn;
     this.isMobile = isMobile;
     this.isLowPower = isLowPower;
+    setLowPowerArt(isLowPower);
     this.controls = new ControlsFPS({ camera: this.camera, domElement: this.renderer.domElement, autoRotate: true, autoRotateSpeed: -0.05 });
     // focus helper for smoothly moving camera to screens
     this.focus = new CameraFocus({ camera: this.camera });

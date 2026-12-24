@@ -1,0 +1,8 @@
+{
+  "name": "optimize-assets",
+  "private": true,
+  "type": "module",
+  "description": "Regenerates public/art-opt (WebP artwork images and WebP-textured GLBs). Not part of the site build.",
+  "scripts": { "start": "node optimize.mjs" },
+  "dependencies": { "sharp": "^0.35.6" }
+}

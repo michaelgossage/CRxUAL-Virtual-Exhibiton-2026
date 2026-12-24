@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { makeRevealMaterial } from "../../shaders/revealshader.js";
+import { loadArtTexture } from "../../utils/artImage.js";
 import { makeTween01 } from "../../utils/tween.js";
 
 const _easeInOut  = (t) => t * t * (3 - 2 * t);
@@ -114,7 +115,7 @@ export class ImmersiveCarousel {
 
       if (i === 0) {
         // Front panel — uses the reveal shader so World.js can animate the radial wipe
-        const tex = this._textureLoader.load(def.url, (loaded) => {
+        const tex = loadArtTexture(this._textureLoader, def.url, (loaded) => {
           const img = loaded.image;
           if (img?.naturalWidth > 0) {
             material.uniforms.uContainScale.value =
@@ -128,7 +129,7 @@ export class ImmersiveCarousel {
         mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), material);
       } else {
         // Side panels — simple transparent material, opacity tweened on focus
-        const tex = this._textureLoader.load(def.url, (loaded) => {
+        const tex = loadArtTexture(this._textureLoader, def.url, (loaded) => {
           const img = loaded.image;
           if (img?.naturalWidth > 0) _applyCoverFit(tex, img.naturalWidth / img.naturalHeight, SA);
         });

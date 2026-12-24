@@ -1,15 +1,21 @@
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { artModelUrl } from "./artImage.js";
 
 const gltfLoader = new GLTFLoader();
 const dracoLoader = new DRACOLoader();
 
-// Set the path to the Draco decoder
-dracoLoader.setDecoderPath("https://www.gstatic.com/draco/versioned/decoders/1.5.6/");
+// Decoder is self-hosted (public/draco, copied from three's own examples/jsm/libs/draco/gltf)
+// so the building never depends on a third-party host being reachable.
+dracoLoader.setDecoderPath(import.meta.env.BASE_URL + "draco/");
 gltfLoader.setDRACOLoader(dracoLoader);
 
-const LOAD_TIMEOUT_MS = 8_000; // 8 s per attempt before retrying
-const MAX_RETRIES     = 2;     // 3 total attempts
+// The timeout measures a *stall* (no bytes arriving), not total time — a slow phone
+// connection that is still downloading must never be restarted.
+// Generous because browsers queue requests: on slow links a file may legitimately wait
+// a while for its first byte, and Draco decoding also happens after the last byte.
+const STALL_TIMEOUT_MS = 60_000;
+const MAX_RETRIES       = 2;      // 3 total attempts
 
 /**
  * Load a GLTF/GLB model with automatic timeout and retry on stalled connections.
@@ -17,27 +23,40 @@ const MAX_RETRIES     = 2;     // 3 total attempts
  * @param {Function} onProgress - Optional progress callback (event) => {}
  * @returns {Promise<Object>} The loaded GLTF object { scene, scenes, animations, asset, parser, etc. }
  */
-export function loadGLTF(url, onProgress = null) {
+export async function loadGLTF(url, onProgress = null) {
+  const src = artModelUrl(url);
+  if (src === url) return loadWithRetry(url, onProgress);
+  try {
+    return await loadWithRetry(src, onProgress, 0);
+  } catch (err) {
+    console.warn(`[GLTFLoader] optimised copy failed, using original: ${url}`, err.message);
+    return loadWithRetry(url, onProgress);
+  }
+}
+
+function loadWithRetry(url, onProgress, maxRetries = MAX_RETRIES) {
   const attempt = () => new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`[GLTFLoader] timeout: ${url}`)),
-      LOAD_TIMEOUT_MS
-    );
+    let timer;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => reject(new Error(`[GLTFLoader] stalled: ${url}`)), STALL_TIMEOUT_MS);
+    };
+    arm();
     gltfLoader.load(
       url,
       (gltf) => { clearTimeout(timer); resolve(gltf); },
-      onProgress ? (e) => onProgress(e) : undefined,
+      (e) => { arm(); onProgress?.(e); },
       (err)  => { clearTimeout(timer); reject(err);  }
     );
   });
 
-  let retriesLeft = MAX_RETRIES;
+  let retriesLeft = maxRetries;
   const run = async () => {
     try {
       return await attempt();
     } catch (err) {
       if (retriesLeft-- > 0) {
-        console.warn(`[GLTFLoader] retrying (${MAX_RETRIES - retriesLeft}/${MAX_RETRIES}): ${url}`, err.message);
+        console.warn(`[GLTFLoader] retrying (${maxRetries - retriesLeft}/${maxRetries}): ${url}`, err.message);
         await new Promise(r => setTimeout(r, 2000));
         return run();
       }
