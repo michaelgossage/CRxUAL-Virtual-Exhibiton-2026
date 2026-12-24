@@ -15,7 +15,10 @@ const IMAGE_EXTS    = /\.(jpe?g|png|avif|webp|gif)(\?.*)?$/i;
 // Exclude system textures (reveal mask, noise, HDRI-adjacent) — only artwork images
 const EXCLUDE_PATHS = /\/art\/(textures|hdri)\//i;
 
+let ready = false; // later locations keep loading after this; the title screen must ignore them
+
 DefaultLoadingManager.onProgress = (url, loaded, total) => {
+  if (ready) return;
   titleScreen.setProgress((loaded / total) * 0.8); // network loads occupy 0→80%
   if (IMAGE_EXTS.test(url) && !EXCLUDE_PATHS.test(url)) titleScreen.addImage(url);
 };
@@ -40,7 +43,9 @@ requestAnimationFrame(() => {
     },
   }).then(() => {
     app.time.start(); // resume before enabling the button
+    ready = true;
     titleScreen.setReady();
+    app.world.loadRemainingLocations();
   });
 
   titleScreen.onStart = () => {

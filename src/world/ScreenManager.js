@@ -327,6 +327,10 @@ export class ScreenManager {
             hitBox.userData.videoContainScale = this._computeContainScale(
               video.videoWidth / video.videoHeight, screenAspect
             );
+            // Metadata can arrive after focus — correct the aspect of the film on screen
+            if (this._activeVideo === video) {
+              material.uniforms.uContainScale.value.set(...hitBox.userData.videoContainScale);
+            }
           }
         };
         if (video.videoWidth > 0) applyVideoScale();
@@ -963,6 +967,9 @@ export class ScreenManager {
       this.textureLoader,
       url,
       (loaded) => {
+        // The placeholder may already be on the GPU at 1×1. three.js allocates fixed-size
+        // storage, so it must be released before a larger image can replace it.
+        texRef.dispose();
         texRef.image = loaded.image;
         texRef.needsUpdate = true;
         onDone?.(texRef);
@@ -1000,7 +1007,7 @@ export class ScreenManager {
     video.loop = true;
     video.muted = false;
     video.playsInline = true; // required for iOS
-    video.preload = "metadata"; // fetch headers only (dimensions for containScale); buffer starts on focus
+    video.preload = "none"; // upgraded by preloadVideos() on arrival and activateVideo() on focus
     // No autoplay — started explicitly on focus via activateVideo()
 
     const tex = new THREE.VideoTexture(video);
@@ -1012,6 +1019,13 @@ export class ScreenManager {
   }
 
   // -------- video management --------
+
+  // Fetch just the headers (dimensions, duration) of the films in the current location.
+  preloadVideos(location) {
+    for (const s of this.screens) {
+      if (s.video?.preload === "none" && s.mesh.userData.location === location) s.video.preload = "metadata";
+    }
+  }
 
   activateVideo(hitBox) {
     // Always stop any currently playing video first
@@ -1257,19 +1271,7 @@ async addModel({
 
   this.scene.add(modelRoot);
 
-  // GPU warmup: pre-upload textures + compile shaders to avoid first-render stutter
-  if (this.renderer) {
-    modelRoot.traverse(child => {
-      if (!child.isMesh) return;
-      const mats = Array.isArray(child.material) ? child.material : [child.material];
-      mats.forEach(mat => {
-        [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap,
-         mat.emissiveMap, mat.aoMap, mat.lightMap, mat.envMap]
-          .forEach(t => { if (t) this.renderer.initTexture(t); });
-      });
-    });
-    await this.renderer.compileAsync(this.scene, this.camera);
-  }
+  // Shader compilation and texture upload are handled in batches by World._warmUp().
 
   // Optional animation mixer
   let mixer = null;

@@ -1,4 +1,4 @@
-import { Mesh, MeshStandardMaterial, MeshPhysicalMaterial, SphereGeometry, Vector3, Raycaster, Vector2, TextureLoader, LinearSRGBColorSpace } from "three";
+import { Mesh, MeshStandardMaterial, MeshPhysicalMaterial, SphereGeometry, Vector3, Raycaster, Vector2, TextureLoader, LinearSRGBColorSpace, WebGLRenderTarget, HalfFloatType } from "three";
 import { makeProximityRevealMaterial, applyProximityRevealToMaterial, ProximityRevealSystem } from "../shaders/proximityRevealMaterial.js";
 import { addDefaultLights } from "./lights.js";
 import { BoxGeometry } from "three";
@@ -21,6 +21,8 @@ import { ModelGalleryWalk } from "./experiences/ModelGalleryWalk.js";
 
 
 
+
+const WARM_LAYER = 31; // render layer reserved for World._warmUp()
 
 export class World {
   constructor({ scene, camera, renderer, sizes, debugOn = false, isMobile = false, isLowPower = false }) {
@@ -80,6 +82,15 @@ export class World {
     // Tracks all async loading promises (models, experiences, env GLBs).
     // waitForReady() resolves only after all of these complete + final compileAsync.
     this._loadingPromises = [];
+
+    // Everything outside the lobby is registered with _atLocation() and loaded later
+    // by ensureLocation(), so visitors only wait for the lobby before entering.
+    this._locationSetup = {};          // { [id]: Function[] } — not started yet
+    this._locationLoads = new Map();   // id → Promise (resolves when loaded + warmed up)
+    this._readyLocations = new Set(['lobby']);
+    this._pendingTravel = null;        // { id, run } — waiting for a location to load
+    this.onTravelWait = null;          // (locationId | null) => void — UI hook
+    this._warmedMeshes = new WeakSet();
 
     // Location completion reveal — tracks which artworks have been seen
     this._seenArtworkIndices  = new Set();  // Set<number> — registry indices focused this session
@@ -463,22 +474,25 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     const Lobby          = _loadEnvGLB(base + "art/Building/Chancery Rosewood_LOBBY and pav_BAKE_V4.glb");
     const LobbyFurniture = _loadEnvGLB(base + "art/Building/Chancery Rosewood_LOBBY_FURNITURE_BAKE_V5.glb");
     //const WestPavillion  = _loadEnvGLB(base + "art/Building/Chancery Rosewood_Pavilion_BAKE_V4.glb");
-    const EagleBar       = _loadEnvGLB(base + "art/Building/Chancery Rosewood_EagleBar_V1.glb");
-    const PavillionFurniture = _loadEnvGLB(base + "art/Building/Chancery Rosewood_Pavillion_FURNITURE_BAKE_V4.glb");
-    const EagleBarFurniture = _loadEnvGLB(base + "art/Building/Chancery Rosewood_Bar_FURNITURE_BAKE_V4.glb");
-    const EagleBarOutsideFurniture = _loadEnvGLB(base + "art/Building/Chancery Rosewood_Bar_OutsideFURNITURE_BAKE_V4.glb");
-    const EagleBarBottles = _loadEnvGLB(base + "art/Building/Chancery Rosewood_Bar_bottles_BAKE_V4.glb");
     const Lighting = _loadEnvGLB(base + "art/Building/Chancery Rosewood_Lighting_BAKE_V4.glb");
-    // Trigger one shadow-map render pass after all static geometry is in the scene.
-    // autoUpdate is disabled in Renderer so this is the only pass for static content.
-    this._loadingPromises.push(
-      Promise.allSettled([Lobby, LobbyFurniture/*, WestPavillion*/, EagleBar, PavillionFurniture, EagleBarFurniture, EagleBarOutsideFurniture, Lighting]).then(() => {
-        this.renderer.shadowMap.needsUpdate = true;
-      })
-    );
+    this._loadingPromises.push(Lobby, LobbyFurniture, Lighting);
+
+    this._atLocation('WestPavillion', () => {
+      this._loadingPromises.push(
+        _loadEnvGLB(base + "art/Building/Chancery Rosewood_Pavillion_FURNITURE_BAKE_V4.glb"),
+      );
+    });
+    this._atLocation('EagleBar', () => {
+      this._loadingPromises.push(
+        _loadEnvGLB(base + "art/Building/Chancery Rosewood_EagleBar_V1.glb"),
+        _loadEnvGLB(base + "art/Building/Chancery Rosewood_Bar_FURNITURE_BAKE_V4.glb"),
+        _loadEnvGLB(base + "art/Building/Chancery Rosewood_Bar_OutsideFURNITURE_BAKE_V4.glb"),
+        _loadEnvGLB(base + "art/Building/Chancery Rosewood_Bar_bottles_BAKE_V4.glb"),
+      );
+    });
 
     // add environment (a simple room for now, but could be more complex later)
-    applyHDRI({
+    this._loadingPromises.push(applyHDRI({
       renderer: this.renderer,
       scene: this.scene,
       url: import.meta.env.BASE_URL + "art/hdri/qwantani_dusk_2_puresky_4k Medium.jpeg",
@@ -486,7 +500,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
       envIntensity: 1.0,
       bgIntensity: 1.2,
       backgroundUrl: import.meta.env.BASE_URL + "art/hdri/hilly_terrain_01_puresky_8k_03.jpg"
-    });
+    }));
 
 
       //base URL
@@ -568,6 +582,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
      
 
     //left side right front desk
+    this._atLocation('EagleBar', () => {
     const noosScreen = this.screenManager.addScreen({
       url: "https://pub-866c71617b57495a9adcc2fe87aaff0e.r2.dev/film/Invocation%20of%20the%20Black%20flame_MB.mp4",
       poster: `${baseURL}art/TheNoos-SanneWinderickx/IMG_4879-final-sRGB_Ratio-HQ-landscape-fill-1_1.jpg`,
@@ -613,6 +628,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
         (modelRoot.userData.associatedMeshes ?? []).forEach(m => { m.visible = false; });
       }
     }).catch(console.error));
+    });
 
     //right side, right front desk
     const whimsyCarousel = new ImmersiveCarousel({
@@ -718,6 +734,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     // ── Dummy ModelCarousel ──────────────────────────────────────────────────
     //west pavillion
     let nailedScreen; // assigned below at addScreen — referenced in carousel .then()
+    this._atLocation('WestPavillion', () => {
     const dummyCarousel = new ModelCarousel({
       scene: this.scene,
       position: [-34.2, .5, -15.8],
@@ -810,6 +827,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
       dummyCarousel._clickables = this.screenManager.clickables;
       if (nailedScreen) dummyCarousel.hitbox.userData.experienceChildren = [nailedScreen];
     }).catch(console.error));
+    });
     // ────────────────────────────────────────────────────────────────────────
 
     // ── Dummy ImmersiveCarousel ──────────────────────────────────────────────
@@ -936,6 +954,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     }).catch(console.error));
 
     // ── Black Swan — ImmersiveCarousel ──────────────────────────────────────
+    this._atLocation('WestPavillion', () => {
     const blackSwanCarousel = new ImmersiveCarousel({
       scene: this.scene,
       position: [-33.9, 0.9, -25.5],
@@ -965,9 +984,11 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
       this._registerExperience(blackSwanCarousel);
       blackSwanCarousel._clickables = this.screenManager.clickables;
     }).catch(console.error));
+    });
     // ────────────────────────────────────────────────────────────────────────
 
     // ── Dehumanized — Chi An Chou (EagleBar) ────────────────────────────────────
+    this._atLocation('EagleBar', () => {
     const dehumanizedCarousel = new ImmersiveCarousel({
       scene: this.scene,
       position: [-7.8, 23, 6.4],
@@ -1006,8 +1027,10 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
       this._registerExperience(dehumanizedCarousel);
       dehumanizedCarousel._clickables = this.screenManager.clickables;
     }).catch(console.error));
+    });
     // ─────────────────────────────────────────────────────────────────────────────
 
+    this._atLocation('WestPavillion', () => {
     //on the wall in to the dining room
     this._registerArtwork(this.screenManager.addScreen({
       url:"https://pub-866c71617b57495a9adcc2fe87aaff0e.r2.dev/film/Pseudosynthesis.mp4",
@@ -1221,6 +1244,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
       }
     });
     //this._registerArtwork(nailedScreen);
+    });
 
     
 
@@ -1288,6 +1312,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     }).catch(console.error));
     */
 
+    this._atLocation('EagleBar', () => {
     // ── Faux Flora — children (screen + arrangement) shared with the walk below ─
     const fauxFloraChildren = [];
     const fauxFloraScreen = this.screenManager.addScreen({
@@ -1458,6 +1483,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
       (modelRoot.userData.associatedMeshes ?? []).forEach(m => { m.visible = false; });
     }
   }).catch(console.error));
+    });
 
   //on the bar
   
@@ -1556,6 +1582,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     // ─────────────────────────────────────────────────────────────────────────
 
     //left wall from bar
+    this._atLocation('EagleBar', () => {
     const symbionScreen = this.screenManager.addScreen({
       url: `https://pub-866c71617b57495a9adcc2fe87aaff0e.r2.dev/film/Show_Video_ShuyangWang_MB.mp4`,
       poster: `${baseURL}art/Symbion/hero_img-3.jpg-2.avif`,
@@ -1603,6 +1630,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
       (modelRoot.userData.associatedMeshes ?? []).forEach(m => { m.visible = false; });
     }
   }).catch(console.error));
+    });
 
     // Belt-and-suspenders: hide sync-registered artworks not in the starting location.
     // Async registrations are handled by _registerArtwork itself.
@@ -1627,6 +1655,8 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     // update focus cooldown
     this._focusCooldown = Math.max(0, this._focusCooldown - dt);
 
+    this._runPendingTravel();
+
     const wasLocMoving = this.locations.isMoving;
     this.locations.update(dt);
 
@@ -1649,6 +1679,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
         this._setLocationVisibility(this._currentLocation, false);
       }
       this._currentLocation = this._pendingLocation;
+      this.screenManager.preloadVideos(this._currentLocation);
       this._pendingLocation = null;
     }
 
@@ -1726,42 +1757,135 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     const loadingCap = new Promise(r => setTimeout(r, 180_000));
     await Promise.race([Promise.allSettled(this._loadingPromises), loadingCap]);
 
-    // compileAsync uses traverseVisible + frustum culling, so temporarily force
-    // everything visible so ALL shaders are compiled before the user enters.
-    const wasHidden = [];
-    const wasCulled = [];
-    this.scene.traverse(obj => {
-      if (!obj.visible)            { wasHidden.push(obj); obj.visible = true; }
-      if (obj.isMesh && obj.frustumCulled) { wasCulled.push(obj); obj.frustumCulled = false; }
-    });
-
     onCompileStart?.();
-    const _compileTimeout = new Promise(r => setTimeout(r, 15000));
-    await Promise.race([this.renderer.compileAsync(this.scene, this.camera), _compileTimeout]);
+    await this._warmUp({ chunk: 20, onProgress: onBatchProgress });
+    this.renderer.shadowMap.needsUpdate = true;
+    this.screenManager.preloadVideos('lobby');
+  }
 
-    // Restore correct visibility before the pre-warm loop
-    const wasHiddenSet = new Set(wasHidden);
-    for (const obj of wasHidden) obj.visible = false;
-    for (const obj of wasCulled) obj.frustumCulled = true;
+  // Compiles shaders and uploads geometry/textures for every mesh not yet warmed, in
+  // small batches spread across frames, so nothing stalls when it first comes into view.
+  // Safe to run while the visitor is looking around: nothing on screen changes.
+  async _warmUp({ chunk, onProgress }) {
+    const meshes = [];
+    this.scene.traverse(o => { if (o.isMesh && !this._warmedMeshes.has(o)) meshes.push(o); });
+    if (!meshes.length) return;
 
-    // Upload VBOs in small batches spread across rAF frames — keeps the
-    // loading-screen carousel smooth instead of one long synchronous stall.
-    // Button only activates after all batches complete (waitForReady resolves last).
-    const CHUNK = 20;
-    for (let i = 0; i < wasCulled.length; i += CHUNK) {
-      const end = Math.min(i + CHUNK, wasCulled.length);
-      for (let j = i; j < end; j++) {
-        wasCulled[j].visible       = true;
-        wasCulled[j].frustumCulled = false;
+    // The composer draws into a linear render target. Shaders are compiled per output
+    // colour space, so warming up against the canvas would compile the wrong variants.
+    const target = new WebGLRenderTarget(4, 4, { type: HalfFloatType });
+    const intoTarget = (fn) => {
+      const prev = this.renderer.getRenderTarget();
+      const shadowsDue = this.renderer.shadowMap.needsUpdate;
+      this.renderer.shadowMap.needsUpdate = false; // the shadow pass must see the whole scene
+      this.renderer.setRenderTarget(target);
+      try { return fn(); }
+      finally {
+        this.renderer.setRenderTarget(prev);
+        this.renderer.shadowMap.needsUpdate = shadowsDue;
       }
-      this.renderer.render(this.scene, this.camera);
-      for (let j = i; j < end; j++) {
-        wasCulled[j].visible       = !wasHiddenSet.has(wasCulled[j]); // lobby=true, non-lobby=false
-        wasCulled[j].frustumCulled = true;
+    };
+
+    const timeout = new Promise(r => setTimeout(r, 15000));
+    await Promise.race([intoTarget(() => this.renderer.compileAsync(this.scene, this.camera)), timeout]);
+
+    // Draw only the current batch, by layer. Lights must share the layer or three.js
+    // would compile unlit variants.
+    const camera = this.camera.clone();
+    camera.layers.set(WARM_LAYER);
+    this.scene.traverse(o => { if (o.isLight) o.layers.enable(WARM_LAYER); });
+
+    for (let i = 0; i < meshes.length; i += chunk) {
+      const batch = meshes.slice(i, i + chunk);
+      const restore = [];
+      for (const mesh of batch) {
+        this._warmedMeshes.add(mesh);
+        const culled = mesh.frustumCulled;
+        mesh.frustumCulled = false;
+        mesh.layers.enable(WARM_LAYER);
+        restore.push(() => { mesh.frustumCulled = culled; mesh.layers.disable(WARM_LAYER); });
+        for (let o = mesh; o; o = o.parent) {
+          if (o.visible) continue;
+          const hidden = o;
+          hidden.visible = true;
+          restore.push(() => { hidden.visible = false; });
+        }
       }
-      onBatchProgress?.(end / wasCulled.length);
+      try { intoTarget(() => this.renderer.render(this.scene, camera)); }
+      catch (err) { console.warn('[World] warm-up batch failed:', err); }
+      finally { restore.forEach(fn => fn()); }
+      onProgress?.(Math.min(i + chunk, meshes.length) / meshes.length);
       await new Promise(r => requestAnimationFrame(r));
     }
+    target.dispose();
+  }
+
+  // ─── Per-location loading ─────────────────────────────────────────────────
+  // Registers scene content that belongs to a non-lobby location. Promises pushed to
+  // this._loadingPromises inside `setup` are tracked against that location.
+  _atLocation(id, setup) {
+    (this._locationSetup[id] ??= []).push(setup);
+  }
+
+  isLocationReady(id) {
+    return this._readyLocations.has(id) || !this._locationSetup[id];
+  }
+
+  // Starts loading a location (once) and resolves when it is ready to visit.
+  // Never rejects: a failed asset must not lock visitors out of a room.
+  ensureLocation(id) {
+    if (this.isLocationReady(id)) return Promise.resolve();
+    if (!this._locationLoads.has(id)) this._locationLoads.set(id, this._loadLocation(id));
+    return this._locationLoads.get(id);
+  }
+
+  async _loadLocation(id) {
+    const shared = this._loadingPromises;
+    const mine = this._loadingPromises = [];
+    try {
+      for (const setup of this._locationSetup[id]) {
+        try { setup(); } catch (err) { console.error(`[World] setup failed for ${id}:`, err); }
+      }
+    } finally {
+      this._loadingPromises = shared;
+    }
+    const cap = new Promise(r => setTimeout(r, 180_000));
+    await Promise.race([Promise.allSettled(mine), cap]);
+    try { await this._warmUp({ chunk: 4 }); }
+    catch (err) { console.warn(`[World] warm-up failed for ${id}:`, err); }
+    this.renderer.shadowMap.needsUpdate = true;
+    this._readyLocations.add(id);
+  }
+
+  // Quietly load the remaining locations, one at a time.
+  async loadRemainingLocations() {
+    for (const id of Object.keys(this._locationSetup)) await this.ensureLocation(id);
+  }
+
+  // Runs `run` now if the location is ready, otherwise as soon as it is.
+  // Only the latest request is kept; focusing an artwork cancels it.
+  whenLocationReady(id, run) {
+    if (this.isLocationReady(id)) {
+      this._setPendingTravel(null);
+      run();
+      return;
+    }
+    this.ensureLocation(id);
+    this._setPendingTravel({ id, run });
+  }
+
+  _setPendingTravel(pending) {
+    if (!pending && !this._pendingTravel) return;
+    this._pendingTravel = pending;
+    this.onTravelWait?.(pending?.id ?? null);
+  }
+
+  _runPendingTravel() {
+    const pending = this._pendingTravel;
+    if (!pending || !this.isLocationReady(pending.id)) return;
+    if (this.locations.isMoving || this.focus.isMoving) return;
+    this._setPendingTravel(null);
+    pending.run();
   }
 
   onResize() {
@@ -1803,6 +1927,8 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
   _focusOnObj(obj) {
     if (this._focusCooldown > 0) return;
     if (this.focus.isMoving) return;
+
+    this._setPendingTravel(null);
 
     const target = obj.userData.focusTarget || obj;
     const revealTarget = obj.userData.revealTarget || obj;
@@ -2055,7 +2181,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
 
     // Hide immediately if registering into a non-current location (covers async loads)
     const loc = clickable.userData.location;
-    if (loc && loc !== this._currentLocation) {
+    if (loc && loc !== this._currentLocation && loc !== this._pendingLocation) {
       clickable.visible = false;
       (clickable.userData.associatedMeshes ?? []).forEach(m => { m.visible = false; });
       (clickable.userData.experienceChildren ?? []).forEach(child => {
@@ -2103,6 +2229,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
 
   _checkLocationCompletion(locationName) {
     if (this._completedLocations.has(locationName)) return;
+    if (!this.isLocationReady(locationName)) return; // more artworks may still be registering
     const zone = this._locationRevealZones[locationName];
     if (!zone) {
       if (this._debug) console.log(`[LocationReveal] no zone registered for "${locationName}" — call setLocationRevealZone() to enable completion reveal`);
@@ -2165,6 +2292,11 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
 
     const targetLocation = entry.obj.userData.location;
     const needsTravel = targetLocation && targetLocation !== this._currentLocation;
+
+    if (needsTravel && !this.isLocationReady(targetLocation)) {
+      this.whenLocationReady(targetLocation, () => this._navigateToIndex(idx));
+      return;
+    }
 
     if (needsTravel) {
       // Exit focus mode immediately — location transition takes over the camera

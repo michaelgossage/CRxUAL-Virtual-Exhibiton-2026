@@ -157,6 +157,14 @@ export class App {
     const menu = document.getElementById("menu");
     if (!menu) return;
 
+    // Shown only when a visitor picks a location that is still loading
+    const wait = document.getElementById("travel-wait");
+    this.world.onTravelWait = (id) => {
+      const name = id && menu.querySelector(`.btn[data-loc="${id}"]`)?.textContent;
+      if (name) wait.textContent = `Opening ${name}…`;
+      wait.classList.toggle("travel-wait--visible", !!name);
+    };
+
     menu.querySelectorAll(".btn[data-loc]").forEach((btn) => {
 
       btn.addEventListener("click", (e) => {
@@ -169,15 +177,16 @@ export class App {
 
         const id = btn.dataset.loc;
 
-        // ✅ correct reference
-        const moved = this.world.goToLocation(id, { duration: 3.0 });
-        if (moved === false) return;
+        this.world.whenLocationReady(id, () => {
+          const moved = this.world.goToLocation(id, { duration: 3.0 });
+          if (moved === false) return;
 
-        // update active styling
-        menu.querySelectorAll(".btn")
-          .forEach(b => b.classList.remove("active"));
+          // update active styling
+          menu.querySelectorAll(".btn")
+            .forEach(b => b.classList.remove("active"));
 
-        btn.classList.add("active");
+          btn.classList.add("active");
+        });
       });
 
     });

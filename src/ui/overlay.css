@@ -994,3 +994,22 @@ canvas { width: 100%; height: 100%; display:block; }
   text-align: center;
   margin: 0;
 }
+
+/* ─── "Opening <location>…" — shown while a chosen location finishes loading ─── */
+.travel-wait {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 12px 20px;
+  border-radius: 12px;
+  background: rgba(20, 18, 16, 0.78);
+  color: #fff;
+  font: 400 16px 'Swiss721BT', sans-serif;
+  letter-spacing: 0.02em;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s;
+  z-index: 20;
+}
+.travel-wait--visible { opacity: 1; }
