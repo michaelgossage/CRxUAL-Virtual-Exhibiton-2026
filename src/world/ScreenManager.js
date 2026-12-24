@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { makeRevealMaterial, makeCarouselMaterial } from "../shaders/revealshader.js";
 import { loadGLTFWithAnimations } from "../utils/gltfLoader.js"; // adjust path
-import { loadArtTexture } from "../utils/artImage.js";
+import { loadArtTexture, queueUpload } from "../utils/artImage.js";
 import { CarouselFluidSim } from "./CarouselFluidSim.js";
 
 // Procedural white marble — veining computed from world position in the fragment
@@ -972,6 +972,7 @@ export class ScreenManager {
         texRef.dispose();
         texRef.image = loaded.image;
         texRef.needsUpdate = true;
+        queueUpload(texRef);
         onDone?.(texRef);
       },
       () => {
@@ -1148,7 +1149,7 @@ export class ScreenManager {
     const tex = loadArtTexture(
       this.textureLoader,
       url,
-      (loadedTex) => { if (this.renderer) this.renderer.initTexture(loadedTex); },
+      queueUpload,
       () => console.warn('[ScreenManager] Cached texture failed to load:', url)
     );
     tex.colorSpace = THREE.SRGBColorSpace;

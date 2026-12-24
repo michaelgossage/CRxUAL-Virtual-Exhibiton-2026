@@ -13,6 +13,14 @@ const TEMP_REVEAL_DUR    = 4.0;  // seconds for tap reveals to fade out (default
 const GOLD_DUR_MS        = 9000; // ms for gold expansion to fade out after a permanent reveal
 const GOLD_EDGE_WIDTH    = 0.7; // 0..1 — width of the persistent gold ring
 const GOLD_EDGE_MULT     = 5.7;  // 0..1 — brightness of the persistent gold edge ring
+// Tap/mouse reveals and the gold burst each need their own voxel volume, sampled by every
+// environment pixel. The exhibition doesn't use them, so they are compiled out. Set to true
+// to bring them back (then enable features.tapReveal / goldRing). The permanent gold edge
+// ring is separate and always on.
+const TRANSIENT_REVEALS  = false;
+// Low-power devices: each change re-uploads the whole ~2.3 MB volume, so do it less often.
+const LOW_POWER_SAMPLE_DIST = 0.6; // world units (reveal radius is 6, so the trail stays smooth)
+const LOW_POWER_FADE_MS     = 50;  // minimum gap between fade-in repaints
 // ─── Edge noise mode ──────────────────────────────────────────────────────────
 const NOISE_MODE         = 'gpu'; // 'cpu' | 'gpu'
 // CPU mode — noise baked into voxel volume at paint time (voxel-grid aligned)
@@ -96,8 +104,13 @@ vec3 _uvw = clamp(vec3(
 
 float _settled    = texture(uRevealTex,     _uvw).r;
 float _settledRaw = _settled;
+${TRANSIENT_REVEALS ? `
 float _temp    = texture(uRevealTexTemp, _uvw).r;
 float _gold    = texture(uRevealTexGold, _uvw).r;
+` : `
+const float _temp = 0.0;
+const float _gold = 0.0;
+`}
 ` + (NOISE_MODE === 'gpu' ? /* glsl */`
 // GPU noise — displace threshold with noise, then threshold for hard/soft edge
 float _noiseSample = texture(uNoiseTex, fract(vWorld.xz * uNoiseTileScale)).r;
@@ -178,14 +191,10 @@ function _injectReveal(shader, mat, texture, tempTexture, goldTexture, noiseText
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <normal_fragment_maps>",
       `#include <normal_fragment_maps>
-       vec3 _uvwN = clamp(vec3(
-         (vWorld.x - uWorldMinXZ.x) / uWorldSizeXZ.x,
-         (vWorld.y - uWorldMinY)    / uWorldSizeY,
-         (vWorld.z - uWorldMinXZ.y) / uWorldSizeXZ.y
-       ), 0.0, 1.0);
-       float _goldN    = texture(uRevealTexGold, _uvwN).r;
-       float _tempN    = texture(uRevealTexTemp, _uvwN).r;
-       float _settledN = texture(uRevealTex,     _uvwN).r;
+       // Same samples as in color_fragment, which runs earlier in main()
+       float _goldN    = _gold;
+       float _tempN    = _temp;
+       float _settledN = _settledRaw;
        float _edgeN    = _settledN * smoothstep(uGoldEdgeWidth, 0.0, _settledN);
        float _goldMask = clamp(_goldN + _edgeN * uGoldEdgeMult + _tempN, 0.0, 1.0);
        vec3 _triBlend = pow(abs(normal), vec3(4.0));
@@ -242,9 +251,13 @@ export function applyProximityRevealToMaterial(mat, system) {
 
 
 export class ProximityRevealSystem {
-  constructor() {
+  constructor({ isLowPower = false } = {}) {
+    this._sampleDist = isLowPower ? LOW_POWER_SAMPLE_DIST : SAMPLE_DIST;
+    this._fadeGapMs  = isLowPower ? LOW_POWER_FADE_MS : 0;
+    this._lastFadeAt = 0;
     this._materials  = [];
     this._lastCamPos = null;
+    this._prevCamPos = new THREE.Vector3(); // camera position on the previous frame
     this.enabled     = true;
 
     // ─── Feature flags — toggle at runtime or from a settings page ───────────
@@ -252,9 +265,9 @@ export class ProximityRevealSystem {
       cameraTrail:     true,  // permanent colour trail left by camera movement
       permanentFadeIn: true,  // permanent reveals fade in smoothly instead of popping
       edgeNoise:       true,  // organic noise on the edges of permanent reveals
-      tapReveal:       true,  // click/tap on environment paints a temporary reveal
-      goldRing:        true,  // gold expansion burst + persistent edge ring on permanent reveals
-      mouseTrail:      true,  // mouse movement paints temporary reveals while idle
+      tapReveal:       TRANSIENT_REVEALS,  // click/tap on environment paints a temporary reveal
+      goldRing:        TRANSIENT_REVEALS,  // gold expansion burst + persistent edge ring on permanent reveals
+      mouseTrail:      TRANSIENT_REVEALS,  // mouse movement paints temporary reveals while idle
     };
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -313,12 +326,12 @@ export class ProximityRevealSystem {
     this.texture  = make3DTex(this._texData);
 
     // Temporary (tap/click) reveal — cleared and repainted each frame
-    this._tempData   = new Uint8Array(TEX_W * TEX_H * TEX_D);
-    this.tempTexture = make3DTex(this._tempData);
+    this._tempData   = TRANSIENT_REVEALS ? new Uint8Array(TEX_W * TEX_H * TEX_D) : null;
+    this.tempTexture = TRANSIENT_REVEALS ? make3DTex(this._tempData) : null;
 
     // Gold expansion — cleared and repainted each frame while active
-    this._goldData   = new Uint8Array(TEX_W * TEX_H * TEX_D);
-    this.goldTexture = make3DTex(this._goldData);
+    this._goldData   = TRANSIENT_REVEALS ? new Uint8Array(TEX_W * TEX_H * TEX_D) : null;
+    this.goldTexture = TRANSIENT_REVEALS ? make3DTex(this._goldData) : null;
   }
 
   registerMaterial(mat) {
@@ -381,7 +394,7 @@ export class ProximityRevealSystem {
   addPermanentReveal(worldPos) {
     const { x, y, z } = worldPos;
 
-    if (this.features.goldRing) {
+    if (TRANSIENT_REVEALS && this.features.goldRing) {
       this._goldReveals.push({ x, y, z, t0: performance.now() });
     }
 
@@ -405,7 +418,7 @@ export class ProximityRevealSystem {
 
   // ─── Temporary reveal (tap/click) ─────────────────────────────────────────
   addTemporaryReveal(worldPos, duration = TEMP_REVEAL_DUR) {
-    if (!this.features.tapReveal) return;
+    if (!TRANSIENT_REVEALS || !this.features.tapReveal) return;
     this._activeTemp.push({
       x: worldPos.x, y: worldPos.y, z: worldPos.z,
       t0: performance.now(),
@@ -428,16 +441,25 @@ export class ProximityRevealSystem {
       if (!this._lastCamPos) {
         this._lastCamPos = cameraPos.clone();
         this._paintCameraTrail(cameraPos.x, cameraPos.y, cameraPos.z);
-      } else if (this._lastCamPos.distanceTo(cameraPos) >= SAMPLE_DIST) {
+      } else if (this._lastCamPos.distanceTo(cameraPos) >= this._sampleDist) {
+        this._lastCamPos.copy(cameraPos);
+        this._paintCameraTrail(cameraPos.x, cameraPos.y, cameraPos.z);
+      } else if (
+        this._prevCamPos.distanceToSquared(cameraPos) < 1e-8 &&
+        this._lastCamPos.distanceTo(cameraPos) >= SAMPLE_DIST
+      ) {
+        // Came to rest between coarse samples — finish the trail where the camera stopped
         this._lastCamPos.copy(cameraPos);
         this._paintCameraTrail(cameraPos.x, cameraPos.y, cameraPos.z);
       }
+      this._prevCamPos.copy(cameraPos);
     }
 
     const now = performance.now();
 
     // Fade-in permanent reveals — only repaint when the quantised byte value changes
-    if (this.features.permanentFadeIn && this._activeFade.length > 0) {
+    if (this.features.permanentFadeIn && this._activeFade.length > 0 && now - this._lastFadeAt >= this._fadeGapMs) {
+      this._lastFadeAt = now;
       let dirty = false;
       for (let i = this._activeFade.length - 1; i >= 0; i--) {
         const f     = this._activeFade[i];
@@ -454,7 +476,7 @@ export class ProximityRevealSystem {
     }
 
     // Gold expansion — fades out, leaving in-shader edge ring behind
-    if (this.features.goldRing && this._goldReveals.length > 0) {
+    if (TRANSIENT_REVEALS && this.features.goldRing && this._goldReveals.length > 0) {
       this._goldData.fill(0);
       for (let i = this._goldReveals.length - 1; i >= 0; i--) {
         const g     = this._goldReveals[i];
@@ -466,7 +488,7 @@ export class ProximityRevealSystem {
     }
 
     // Fade-in then fade-out temporary reveals
-    if (this.features.tapReveal && this._activeTemp.length > 0) {
+    if (TRANSIENT_REVEALS && this.features.tapReveal && this._activeTemp.length > 0) {
       this._tempData.fill(0);
       for (let i = this._activeTemp.length - 1; i >= 0; i--) {
         const t       = this._activeTemp[i];

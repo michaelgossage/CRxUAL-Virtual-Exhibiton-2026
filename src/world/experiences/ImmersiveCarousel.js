@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { makeRevealMaterial } from "../../shaders/revealshader.js";
-import { loadArtTexture } from "../../utils/artImage.js";
+import { loadArtTexture, queueUpload } from "../../utils/artImage.js";
 import { makeTween01 } from "../../utils/tween.js";
 
 const _easeInOut  = (t) => t * t * (3 - 2 * t);
@@ -121,6 +121,7 @@ export class ImmersiveCarousel {
             material.uniforms.uContainScale.value =
               _computeContainScale(img.naturalWidth / img.naturalHeight, SA);
           }
+          queueUpload(loaded);
         });
         tex.colorSpace = THREE.SRGBColorSpace;
         material = makeRevealMaterial({ map: tex, revealMap: revealTex });
@@ -132,6 +133,7 @@ export class ImmersiveCarousel {
         const tex = loadArtTexture(this._textureLoader, def.url, (loaded) => {
           const img = loaded.image;
           if (img?.naturalWidth > 0) _applyCoverFit(tex, img.naturalWidth / img.naturalHeight, SA);
+          queueUpload(tex);
         });
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;

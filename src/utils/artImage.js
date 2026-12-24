@@ -50,3 +50,32 @@ export function loadArtTexture(loader, url, onLoad, onError) {
   });
   return tex;
 }
+
+// ─── GPU upload queue ────────────────────────────────────────────────────────
+// three.js uploads a texture the first time it is drawn, which freezes the camera just as
+// an artwork comes into view. Upload each image as soon as it has loaded instead: decoded
+// off the main thread where the browser allows, one per frame.
+let renderer = null;
+const queue = [];
+let pumping = false;
+
+export function setArtRenderer(r) { renderer = r; }
+
+export function queueUpload(tex) {
+  if (!renderer) return;
+  queue.push(tex);
+  if (!pumping) pump();
+}
+
+async function pump() {
+  pumping = true;
+  while (queue.length) {
+    const tex = queue.shift();
+    try {
+      await tex.image?.decode?.();
+      await new Promise(r => requestAnimationFrame(r));
+      renderer.initTexture(tex);
+    } catch { /* not fatal: three.js will upload it when it is first drawn */ }
+  }
+  pumping = false;
+}

@@ -9,7 +9,7 @@ import { CameraFocus } from "./CameraFocus.js";
 import { makeTween01 } from "../utils/tween.js";
 
 import { loadGLTFWithAnimations } from "../utils/gltfLoader.js"; 
-import { setLowPowerArt } from "../utils/artImage.js";
+import { setLowPowerArt, setArtRenderer } from "../utils/artImage.js";
 import { applyHDRI } from "./hdri.js";
 
 import { LocationManager } from "./LocationManager.js";
@@ -24,6 +24,16 @@ import { ModelGalleryWalk } from "./experiences/ModelGalleryWalk.js";
 
 const WARM_LAYER = 31; // render layer reserved for World._warmUp()
 
+const makeSimpleGlass = () => new MeshStandardMaterial({
+  color: 0xffffff,
+  opacity: 0.12,
+  roughness: 0.05,
+  metalness: 0.0,
+  envMapIntensity: 1.5,
+  transparent: true,
+  depthWrite: false,
+});
+
 export class World {
   constructor({ scene, camera, renderer, sizes, debugOn = false, isMobile = false, isLowPower = false }) {
     this.scene = scene;
@@ -34,6 +44,7 @@ export class World {
     this.isMobile = isMobile;
     this.isLowPower = isLowPower;
     setLowPowerArt(isLowPower);
+    setArtRenderer(renderer);
     this.controls = new ControlsFPS({ camera: this.camera, domElement: this.renderer.domElement, autoRotate: true, autoRotateSpeed: -0.05 });
     // focus helper for smoothly moving camera to screens
     this.focus = new CameraFocus({ camera: this.camera });
@@ -73,7 +84,7 @@ export class World {
     this._pendingFocusIndex = null; // set when cross-location jump is triggered from list
 
     // proximity reveal system for environment geometry
-    this.proximityReveal = new ProximityRevealSystem();
+    this.proximityReveal = new ProximityRevealSystem({ isLowPower });
     if (isLowPower) {
       this.proximityReveal.features.mouseTrail = false;
       this.proximityReveal.features.goldRing   = false;
@@ -334,7 +345,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     
 
     // add lights
-    addDefaultLights(this.scene);
+    addDefaultLights(this.scene, { castShadow: !this.isLowPower });
 
     
     /**/
@@ -429,7 +440,9 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
           if (child.isMesh) {
             if (child.material.name.toLowerCase().includes("glass")) {
               child.material.dispose();
-              child.material = new MeshPhysicalMaterial({
+              // Transmission makes three.js draw the whole scene a second time per frame —
+              // too much for phones, which get plain transparent glass instead.
+              child.material = this.isLowPower ? makeSimpleGlass() : new MeshPhysicalMaterial({
                 transmission:    1.0,
                 roughness:       0.05,
                 metalness:       0.0,
@@ -439,8 +452,13 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
                 transparent:     true,
                 depthWrite:      false,
               });
+              // Draw before artwork panels, as three.js does with transmission glass
+              if (this.isLowPower) child.renderOrder = -1;
               return; // skip proximity reveal + _envMeshes
             }
+            // Curtains, bottles etc. are only faintly see-through: solid looks the same on
+            // phones and, unlike transparency, can't be drawn over nearby artwork.
+            if (this.isLowPower && child.material.transmission > 0) child.material.transmission = 0;
             // Baked GLBs export MeshBasicMaterial which ignores scene.environment.
             // Swap to MeshStandardMaterial, preserving the baked texture map.
             if (child.material.isMeshBasicMaterial) {
@@ -2128,6 +2146,7 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
   // Raycast the last pointer position against env meshes and paint a temporary reveal.
   // Only fires when in idle state (clicking empty space, not an artwork).
   _doEnvTapReveal() {
+    if (!this.proximityReveal.features.tapReveal) return; // nothing would be painted — skip the raycast
     if (!this._envMeshes.length) return;
     this._envRay.setFromCamera(this._lastNDC, this.camera);
     const hits = this._envRay.intersectObjects(this._envMeshes, false);
@@ -2143,7 +2162,8 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     if (!this._mouseRevealDirty) return;
     this._mouseRevealDirty = false;
 
-    if (!this.proximityReveal.features.mouseTrail) return;
+    const { mouseTrail, tapReveal } = this.proximityReveal.features;
+    if (!mouseTrail || !tapReveal) return;
     if (this._focusState !== "idle") return;
     if (!this._envMeshes.length) return;
 
