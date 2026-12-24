@@ -1,14 +1,13 @@
 # Status and next steps
 
 ## Current status (2026-12-24)
-- The live site still runs the June 2026 version.
-- The mobile performance work is finished on the branch `perf/mobile-optimisation`. All 20 artworks and 7 films passed automated checks in Chrome at phone and desktop size.
+- The mobile performance work and adaptive phone resolution are merged to `main`. All 20 artworks and 7 films passed automated checks in Chrome at phone and desktop size.
+- An iPhone (iOS 27 Safari) showed the lobby and Pavilion correctly before adaptive resolution was added. Adaptive resolution itself has only been tested in Chrome and in Safari's engine on a Mac.
 
 ## In progress
-- [ ] **Test the branch on a real phone**, ideally an iPhone. So far it has only been tested in desktop Chrome.
-- [ ] **Cloudflare's build of this branch failed** (24 Dec). A clean clone builds fine. Likely cause, not confirmed: branches use `wrangler versions upload`, which needs a `wrangler.jsonc`, and the repo has none. Check the build log in the dashboard. `main` built successfully in June and uses its own deploy command, set in the dashboard.
-- [ ] Merge to `main` and push (this publishes it), then check the live site, including films.
-- [ ] Run `npm run deploy:gh` to update the GitHub Pages copy.
+- [ ] Check the live site on a real phone: sharpness, smoothness, Eagle Bar, films.
+- [ ] A phone once showed everything shaded black until reloaded. It was probably the old live version, and has not been reproduced. Watch for it.
+- [ ] **Cloudflare's builds of branches fail** (24 Dec). A clean clone builds fine. Likely cause, not confirmed: branches use `wrangler versions upload`, which needs a `wrangler.jsonc`, and the repo has none. Check the build log in the dashboard.
 
 ## Ideas for later
 - **Films:** they are 22–75 MB each. Smaller versions would start faster on mobile data. `Be Not Afraid` and `Pseudosynthesis` also have their index at the end of the file, which delays playback (`ffmpeg -movflags +faststart` fixes it).

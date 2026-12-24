@@ -13,6 +13,11 @@
 - **The curtains and bar bottles also use transmission.** Making them transparent drew the curtains over the Black Swan images. They are solid on phones instead.
 - The reveal effect re-uploads about 2.3 MB each time it changes, so phones update it less often.
 
+- **Adaptive resolution cannot see spare capacity**, because browsers cap the frame rate. It has to try a sharper level and step back if frames slow down.
+- iOS Low Power Mode limits pages to 30 fps whatever the resolution. If dropping to 1× does not help, the starting sharpness is restored.
+- `EffectComposer` keeps its own pixel ratio: call its `setPixelRatio()` as well as the renderer's.
+- Avoid `findLastIndex()` and `.at()`: iPhones before iOS 15.4 do not have them, and the site would not start.
+
 ## Hosting
 - On Cloudflare, a missing file returns the home page with status 200, not a 404. A broken asset path looks like a corrupt file: check the content type.
 - `public/_headers` controls caching on Cloudflare; GitHub Pages ignores it. Files in `/art`, `/art-opt` and `/audio` are cached for a day, so rename a file if a change must show at once.

@@ -44,7 +44,8 @@ src/
     EventBus.js        # Pub/sub (Map-based): on/off/emit
     Sizes.js           # Window resize tracking, emits "resize"
     Time.js            # rAF loop, emits "tick" with { dt } (dt clamped to 50 ms max)
-    Renderer.js        # WebGLRenderer + EffectComposer post-processing; DPR cap; shadow autoUpdate off
+    Renderer.js        # WebGLRenderer + EffectComposer post-processing; shadow autoUpdate off
+    AdaptiveResolution.js # Phones: sharpest resolution that stays smooth
     CameraRig.js       # PerspectiveCamera + resize handler
     SceneManager.js    # Recursive scene disposal helper
   world/
@@ -82,7 +83,7 @@ src/
 
 ### App.js — Device Detection & Debug Tools
 
-On startup `App.js` detects device capabilities and sets `isLowPower = true` if any of: phone/tablet user agent, touch device with ≤ 4 cores, or device RAM ≤ 4 GB. This flag is passed to `Renderer` to cap DPR at `1.0` and disable antialias on weak hardware (full DPR up to `2.0` otherwise).
+On startup `App.js` detects device capabilities and sets `isLowPower = true` if any of: phone/tablet user agent, touch device with ≤ 4 cores, or device RAM ≤ 4 GB. This flag is passed to `Renderer`, which then uses adaptive resolution and no antialias (DPR up to `2.0` otherwise).
 
 When `screenManager.debugOn === true`, a live performance overlay is drawn each frame showing FPS, avg/max frame time, draw calls, triangle count, and GPU memory.
 
@@ -91,7 +92,7 @@ Call `window.__APP__.triReport()` in the browser console to log a scene triangle
 ### Renderer.js — Post-Processing & Shadows
 
 - **Post-processing**: The final render goes through an `EffectComposer` (RenderPass → ColorGradeShader). Do not call `renderer.render()` directly — the composer owns the render loop.
-- **DPR cap**: `1.0` on low-power devices, `2.0` on capable hardware. Never uncapped.
+- **Resolution**: capable hardware uses DPR up to `2.0`. Low-power devices use `AdaptiveResolution.js`: start at `1.5`, rise to `2.0` when frames are steady, drop as far as `1.0` when slow. Call `renderer.adaptResolution()` before `render()`, because resizing clears the canvas.
 - **Shadows**: `shadowMap.autoUpdate = false`. Shadows are **not** recalculated automatically. After adding or moving shadow-casting geometry at runtime, call `renderer.shadowMap.needsUpdate = true` once.
 
 ### Time.js — Frame Loop

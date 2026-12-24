@@ -3,6 +3,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass }     from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass }     from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { ColorGradeShader } from "../shaders/colorGradeShader.js";
+import { AdaptiveResolution } from "./AdaptiveResolution.js";
 
 export class Renderer {
   constructor({ mount, sizes, scene, camera, isLowPower = false }) {
@@ -19,8 +20,14 @@ export class Renderer {
       powerPreference: isLowPower ? "default" : "high-performance"
     });
 
-    this._dprCap = isLowPower ? 1.0 : 2.0;
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, this._dprCap));
+    // Phones and tablets adjust their resolution to what they can draw smoothly
+    this._adaptive = isLowPower
+      ? new AdaptiveResolution({
+          devicePixelRatio: window.devicePixelRatio || 1,
+          onChange: () => this.onResize(this.sizes),
+        })
+      : null;
+    this.gl.setPixelRatio(this._pixelRatio(this.sizes));
     this.gl.setSize(this.sizes.width, this.sizes.height, false);
 
     //shadows
@@ -39,10 +46,21 @@ export class Renderer {
     this._composer.addPass(new ShaderPass(ColorGradeShader));
   }
 
+  _pixelRatio({ width, height }) {
+    return this._adaptive?.ratioFor(width, height) ?? Math.min(window.devicePixelRatio || 1, 2.0);
+  }
+
   onResize(sizes) {
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, this._dprCap));
+    const ratio = this._pixelRatio(sizes);
+    this.gl.setPixelRatio(ratio);
     this.gl.setSize(sizes.width, sizes.height, false);
+    this._composer.setPixelRatio(ratio); // the composer keeps its own copy
     this._composer.setSize(sizes.width, sizes.height);
+  }
+
+  /** Once per frame, before render(): resizing clears the canvas. */
+  adaptResolution(now, busy) {
+    this._adaptive?.tick(now, busy);
   }
 
   render() {

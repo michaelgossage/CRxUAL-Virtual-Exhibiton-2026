@@ -1849,6 +1849,10 @@ this.setLocationRevealZone("EagleBar", { center: [1,23,12.8],     radius: 24});
     return this._readyLocations.has(id) || !this._locationSetup[id];
   }
 
+  isLoadingRooms() {
+    return Object.keys(this._locationSetup).some(id => !this._readyLocations.has(id));
+  }
+
   // Starts loading a location (once) and resolves when it is ready to visit.
   // Never rejects: a failed asset must not lock visitors out of a room.
   ensureLocation(id) {

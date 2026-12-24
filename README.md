@@ -288,6 +288,12 @@ Add a button to `index.html`:
 
 ---
 
+## Resolution on phones
+
+Phones and tablets start at 1.5× resolution. If frames stay smooth it rises to 2×; if they are slow it drops, to 1× at the lowest. A level that proved too slow is not tried again during that visit. Settings are at the top of `src/core/AdaptiveResolution.js`. Computers always use up to 2×.
+
+---
+
 ## Proximity Reveal System
 
 As visitors walk through the gallery, the environment geometry reveals its colour in a persistent trail behind the camera. Focusing an artwork triggers a permanent reveal at that location, with a gold ring around the edge.

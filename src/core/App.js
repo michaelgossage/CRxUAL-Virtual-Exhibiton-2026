@@ -65,6 +65,7 @@ export class App {
     this.time.on("tick", (dt) => {
       this.world.update(dt);
       this.cameraRig.update(dt);
+      this.renderer.adaptResolution(performance.now(), this.world.isLoadingRooms());
       this.renderer.render();
       this._tickFPS(dt);
     });
