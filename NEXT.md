@@ -6,6 +6,7 @@
 
 ## In progress
 - [ ] **Test the branch on a real phone**, ideally an iPhone. So far it has only been tested in desktop Chrome.
+- [ ] **Cloudflare's build of this branch failed** (24 Dec). A clean clone builds fine. Likely cause, not confirmed: branches use `wrangler versions upload`, which needs a `wrangler.jsonc`, and the repo has none. Check the build log in the dashboard. `main` built successfully in June and uses its own deploy command, set in the dashboard.
 - [ ] Merge to `main` and push (this publishes it), then check the live site, including films.
 - [ ] Run `npm run deploy:gh` to update the GitHub Pages copy.
 
