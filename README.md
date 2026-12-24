@@ -4,6 +4,72 @@ A Three.js-based interactive 3D virtual art exhibition. Visitors walk through a 
 
 ---
 
+## How it works and where it lives
+
+**The short version:** the code is on GitHub. Pushing to `main` makes Cloudflare rebuild and publish the site automatically. The films are stored separately, in a Cloudflare storage bucket.
+
+```
+ Your Mac  ──git push──▶  GitHub (main)  ──automatic build──▶  Cloudflare Worker  ──▶  visitors
+                                                                                      ▲
+                                             Cloudflare R2 bucket (7 films) ──────────┘
+```
+
+| What | Where |
+|---|---|
+| **Main site** | https://virtual-exhibition.creative-transformation-award-ual.com |
+| Code | https://github.com/michaelgossage/CRxUAL-Virtual-Exhibiton-2026 (public repo) |
+| Hosting | Cloudflare Worker named `cr-ual-virtual-exhibiton-2026` (static files only, no server code) |
+| Same site, Cloudflare's own address | https://cr-ual-virtual-exhibiton-2026.michaelgossage.workers.dev (films are blocked here, see below) |
+| Second copy | https://michaelgossage.github.io/CRxUAL-Virtual-Exhibiton-2026/ (GitHub Pages, `gh-pages` branch) |
+| Films | Cloudflare R2: `https://pub-866c71617b57495a9adcc2fe87aaff0e.r2.dev/film/` |
+| Images, 3D models, narration | In this repo, under `public/` |
+
+### Publishing a change
+
+1. Work on a branch and test it: `npm run dev`.
+2. Merge to `main` and `git push`. Cloudflare builds and publishes it by itself.
+3. Check it worked: on GitHub, the newest commit on `main` shows a tick for **Workers Builds**. Or in the Cloudflare dashboard: Workers & Pages → `cr-ual-virtual-exhibiton-2026` → Deployments.
+4. **GitHub Pages does not update by itself.** Run `npm run deploy:gh` as well, or the second copy falls behind.
+
+### Undoing a bad release
+
+- **Fastest:** Cloudflare dashboard → the Worker → Deployments → pick the previous version → Rollback.
+- **Then fix the code:** `git revert <commit>` and push. Otherwise the next push publishes the problem again.
+
+### Settings that exist only in the Cloudflare dashboard
+
+None of these are in the code, so note any change you make to them here:
+
+- the connection between the GitHub repo and the Worker, and its build command
+- the custom domain
+- the film bucket and its CORS list (which sites may play the films)
+
+### Films
+
+The film addresses are written directly into `src/world/World.js`:
+
+| Artwork | File in the bucket's `film/` folder |
+|---|---|
+| The Noös-∞ | `Invocation of the Black flame_MB.mp4` |
+| No Longer Us | `No Longer Us_MB.mp4` |
+| Pseudosynthesis | `Pseudosynthesis.mp4` |
+| Synesthetic Skin | `Synesthetic Skin_MB.mp4` |
+| Lust Feels Like Bad Luck | `PYTKO - Lust Feels Like Bad Luck_CROP.mp4` |
+| Be Not Afraid | `Be Not Afraid.mp4` |
+| Symbion | `Show_Video_ShuyangWang_MB.mp4` |
+
+To replace one: upload the new file to the bucket under a new name, change the address in `World.js`, and publish.
+
+**If films stop playing on a new address,** it is almost certainly the CORS list. The bucket only lets approved sites play them: the custom domain, GitHub Pages and `https://localhost:8457`. Add the new address in the Cloudflare dashboard: R2 → the bucket → Settings → CORS policy.
+
+### What happens when someone visits
+
+1. The title screen shows while the **lobby** loads. Start appears when it is ready.
+2. The **Pavilion** and **Eagle Bar** load quietly in the background. Picking one early shows "Opening…", then travels there.
+3. Each film loads only when it is opened. Phones get smaller images and simpler glass and shadows than desktops.
+
+---
+
 ## Quick Start
 
 ```bash
@@ -13,6 +79,10 @@ npm run build      # production build → /dist (base path /)
 npm run build:gh   # production build → /dist with GitHub Pages base path
 npm run deploy:gh  # build:gh + push to gh-pages branch
 ```
+
+Requires Node.js 20 or newer.
+
+Test on a phone: connect it to the same Wi-Fi, run `npm run dev`, and open the "Network" address it prints. Accept the certificate warning. Films will not play this way, because that address is not on the bucket's CORS list.
 
 ---
 
@@ -220,9 +290,11 @@ Add a button to `index.html`:
 
 ## Proximity Reveal System
 
-As visitors walk through the gallery, the environment geometry reveals its colour in a persistent trail behind the camera. Moving the mouse over the environment paints temporary circles that fade out after a few seconds. Clicking or tapping also paints a temporary reveal at that point. Focusing an artwork triggers a permanent reveal at that location, with a brief gold burst on the surrounding geometry.
+As visitors walk through the gallery, the environment geometry reveals its colour in a persistent trail behind the camera. Focusing an artwork triggers a permanent reveal at that location, with a gold ring around the edge.
 
-The GPU cost is a fixed **2 texture samples per fragment** regardless of how many reveals exist — safe on mobile and Safari.
+Temporary tap/mouse reveals and the gold burst are **compiled out** (`TRANSIENT_REVEALS = false`) because the exhibition does not use them and they cost every pixel on screen.
+
+The GPU cost is a fixed number of texture samples per fragment regardless of how many reveals exist — safe on mobile and Safari.
 
 ### Applying to environment GLBs
 
@@ -245,17 +317,17 @@ All constants are at the top of `src/shaders/proximityRevealMaterial.js`:
 
 | Constant | Default | What it controls |
 |---|---|---|
-| `REVEAL_RADIUS` | `5.0` | World-unit radius of camera trail **and** artwork-focus permanent circles |
+| `REVEAL_RADIUS` | `6.0` | World-unit radius of camera trail **and** artwork-focus permanent circles |
 | `TEMP_REVEAL_RADIUS` | `2.5` | World-unit radius of tap/click/mouse-trail circles |
 | `SAMPLE_DIST` | `0.2` | How far the camera must move before a new trail point is painted |
 | `TEX_W` / `TEX_D` | `192` | Horizontal voxel resolution (X and Z axes) |
 | `TEX_H` | `64` | Vertical voxel resolution (Y axis) |
-| `FADE_IN_DUR_MS` | `900` | How long permanent reveals take to fade in (ms) |
+| `FADE_IN_DUR_MS` | `1800` | How long permanent reveals take to fade in (ms) |
 | `TEMP_FADE_IN_MS` | `300` | How long tap/mouse reveals take to fade in (ms) |
 | `TEMP_REVEAL_DUR` | `4.0` | How long temporary reveals stay visible before fading out (seconds) |
-| `GOLD_DUR_MS` | `3000` | How long the gold burst lasts after a permanent reveal (ms) |
+| `GOLD_DUR_MS` | `9000` | How long the gold burst lasts after a permanent reveal (ms) |
 | `UNLIT_FOG` | `true` | `true` = unrevealed areas are flat/unlit grey; `false` = unrevealed areas still lit by scene lights |
-| `FOG_LIT_BLEND` | `0.08` | 0–1: how much scene lighting bleeds into the fog. `0` = fully flat, `0.08` = subtle ambient glow, `1` = fully lit (only meaningful when `UNLIT_FOG = true`) |
+| `FOG_LIT_BLEND` | `0.2` | 0–1: how much scene lighting bleeds into the fog. `0` = fully flat, `0.08` = subtle ambient glow, `1` = fully lit (only meaningful when `UNLIT_FOG = true`) |
 
 ### Feature flags
 
@@ -268,9 +340,10 @@ const f = window.__APP__.world.proximityReveal.features;
 f.cameraTrail     = true;  // persistent colour trail as camera moves
 f.permanentFadeIn = true;  // permanent reveals fade in smoothly (vs. instant pop)
 f.edgeNoise       = true;  // organic noise texture on reveal edges
+// These three also need TRANSIENT_REVEALS = true in proximityRevealMaterial.js:
 f.tapReveal       = true;  // tap/click on environment paints a temporary reveal
 f.mouseTrail      = true;  // mouse movement paints temporary reveals while idle
-f.goldRing        = true;  // gold burst + persistent edge ring on permanent reveals
+f.goldRing        = true;  // gold burst on permanent reveals
 ```
 
 Turning off `edgeNoise` reduces CPU cost per paint call. Turning off `tapReveal` or `mouseTrail` skips temporary reveal painting for those input modes.
@@ -287,6 +360,22 @@ It is loaded once at startup and used to add variation to reveal edges. Any reso
 
 Good sources: ambientCG, Poly Haven (greyscale noise / Perlin / Voronoi packs).
 
+## Optimised Images and Models
+
+Originals live in `public/art`. The site loads smaller copies from `public/art-opt` and uses the original if a copy is missing or fails. So new artwork works straight away, just unoptimised.
+
+After adding or replacing anything in `public/art`, regenerate the copies and commit the result:
+
+```bash
+cd tools/optimize-assets
+npm install
+npm start
+```
+
+It makes WebP images (1024 px for phones, 1920 px for desktop) and converts the textures inside GLB files. It never changes the originals. **If you replace an original without running it, the site keeps showing the old copy.**
+
+---
+
 ## Asset Folder Reference
 
 ```
@@ -300,8 +389,11 @@ public/
     textures/
       radial-512px.jpg      — artwork reveal mask (required, do not remove)
       noise.png             — optional tileable noise for proximity reveal edges
-    audio/                  — narration audio files + cue JSON files
-  Building/                 — environment GLBs (lobby, bar, pavilion geometry)
+    Building/               — environment GLBs (lobby, bar, pavilion geometry)
+  art-opt/                  — generated smaller copies, do not edit by hand
+  audio/                    — narration audio files + cue JSON files
+  draco/                    — 3D model decoder (copied from three.js)
+  _headers                  — browser caching rules (Cloudflare only)
 ```
 
 For images or audio hosted on a CDN, pass the full URL directly — e.g. `"https://cdn.example.com/art/work.jpg"`.
@@ -310,11 +402,9 @@ For images or audio hosted on a CDN, pass the full URL directly — e.g. `"https
 
 ## Deployment
 
-```bash
-npm run deploy:gh   # builds with GitHub Pages base path and pushes to the gh-pages branch
-```
+See [How it works and where it lives](#how-it-works-and-where-it-lives).
 
-The site is served from the path `/CRxUAL-Virtual-Exhibiton-2026/`. All `import.meta.env.BASE_URL` references resolve correctly after build.
+On GitHub Pages the site is served from the path `/CRxUAL-Virtual-Exhibiton-2026/`; on Cloudflare it is at the root. All `import.meta.env.BASE_URL` references resolve correctly after build.
 
 ---
 
